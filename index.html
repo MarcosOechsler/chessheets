@@ -90,10 +90,23 @@
   .eu-sel{display:flex;gap:8px}
   .eu-sel input{flex:1}
   .eu-sel button{flex:none;width:auto;padding:10px 14px;font-size:14px}
+  .instalar{display:flex;gap:12px;align-items:flex-start}
+  .instalar .ic{flex:none;width:42px;height:42px;border-radius:11px;background:var(--navy-900);display:grid;place-items:center}
+  .instalar .ic img{width:32px;height:32px}
+  .instalar h2{margin:0 0 2px}
+  .instalar .acoes{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .instalar .acoes .btn{width:auto;flex:1;min-width:130px;padding:11px 14px;font-size:15px}
+  .instalar .passos{margin:8px 0 0;padding-left:20px;font-size:14px;line-height:1.5}
+  .instalar .apk{display:inline-block;margin-top:10px;font-size:13px;color:#1565a8;font-weight:600;text-decoration:none}
+  .instalar .fechar{flex:none;border:0;background:none;color:var(--muted);font-size:22px;line-height:1;cursor:pointer;padding:0 2px;margin-left:auto}
   .rodape{text-align:center;color:var(--muted);font-size:12px;margin-top:22px}
   .vazio{text-align:center;color:var(--muted);padding:20px 8px}
   .atualizado{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);margin:-4px 2px 10px}
 </style>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icone-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ChesSheets">
 </head>
 <body>
 <div class="topo" id="topo"></div>
@@ -108,6 +121,16 @@ const ICONE = document.querySelector('link[rel=icon]').href;
 const RES = { '1-0': [1, 0], '0-1': [0, 1], 'D': [0.5, 0.5], '1-0F': [1, 0], '0-1F': [0, 1], '0-0F': [0, 0] };
 const RES_TXT = { '1-0': '1 – 0', '0-1': '0 – 1', 'D': '½ – ½', '1-0F': '1 – 0 W.O.', '0-1F': '0 – 1 W.O.', '0-0F': '0 – 0 W.O.' };
 const BYE_TXT = { PAB: 'Folga (bye)', MEIO: 'Bye de ½ ponto', ZERO: 'Ausente' };
+// instalação do app
+const URL_SITE = 'https://marcosoechsler.github.io/chessheets/';                     // app dos alunos no GitHub Pages
+const URL_APK = 'https://github.com/MarcosOechsler/chessheets/releases/latest/download/ChesSheets.apk';                       // APK (Android) para baixar
+const UA = navigator.userAgent || '';
+const IOS = /iPhone|iPad|iPod/i.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const ANDROID = /Android/i.test(UA);
+const INSTALADO = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true || document.referrer.startsWith('android-app://');
+let pedidoInstalar = null, verPassos = false;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); pedidoInstalar = e; if (!D) desenhar(); });
+window.addEventListener('appinstalled', () => { pedidoInstalar = null; gravar('cs.instalado', 1); if (!D) desenhar(); });
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pts = v => Number.isInteger(v) ? String(v) : String(v).replace('.5', '½').replace(/^0½/, '½');
 const num = v => typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/0$/, '').replace('.', ',')) : esc(v);
@@ -191,7 +214,28 @@ function telaEntrada(){
     </div>
     ${rec.length ? `<div class="card recentes"><h2>Acompanhados recentemente</h2>
       ${rec.map(r => `<button data-rec="${esc(r.c)}"><span><b>${esc(r.n)}</b><br><span class="muted">${esc(r.d ? r.d.split('-').reverse().join('/') : '')}</span></span><code>${esc(r.c)}</code></button>`).join('')}</div>` : ''}
+    ${cartaoInstalar()}
     ${rodape()}`;
+}
+function cartaoInstalar(){
+  if (INSTALADO || ler('cs.instalado', 0) || ler('cs.semInstalar', 0)) return '';
+  const fechar = `<button class="fechar" id="semInstalar" aria-label="Agora não">×</button>`;
+  const topo = (txt) => `<div class="instalar"><div class="ic"><img src="${ICONE}" alt=""></div><div style="flex:1;min-width:0"><h2>📲 Instalar o app</h2><div class="muted" style="font-size:14px">${txt}</div>`;
+  const apk = ANDROID && URL_APK.startsWith('http') ? `<a class="apk" href="${URL_APK}">⬇ Prefiro baixar o APK (Android)</a>` : '';
+  let corpo;
+  if (GAS){                                   // aberto pelo link do Apps Script: leva para a versão instalável
+    if (!URL_SITE.startsWith('http')) return '';
+    corpo = topo('Tenha o ChesSheets na tela inicial do celular.') + `<div class="acoes"><a class="btn" href="${URL_SITE}" target="_top" style="text-align:center;text-decoration:none">Abrir versão instalável</a></div>${apk}`;
+  } else if (pedidoInstalar){                 // Android / Chrome / Edge: instala na hora
+    corpo = topo('Abra os torneios direto da tela inicial, sem digitar o endereço.') + `<div class="acoes"><button class="btn" id="instalar">Instalar app</button></div>${apk}`;
+  } else if (IOS){
+    corpo = topo('No iPhone, o app é instalado pelo Safari:') + `<ol class="passos"><li>Toque em <b>Compartilhar</b> <span aria-hidden="true">(□↑)</span> na barra do Safari;</li><li>Escolha <b>Adicionar à Tela de Início</b>;</li><li>Toque em <b>Adicionar</b>.</li></ol>`;
+  } else {
+    corpo = topo('Abra os torneios direto da tela inicial, sem digitar o endereço.')
+      + (verPassos ? `<ol class="passos"><li>Abra o menu do navegador <b>(⋮)</b>;</li><li>Toque em <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.</li></ol>`
+                   : `<div class="acoes"><button class="btn" id="verPassos">Como instalar</button></div>`) + apk;
+  }
+  return `<div class="card">${corpo}</div>${fechar}</div></div>`;
 }
 function rodape(){ return `<div class="rodape"><b>Ches<span class="sheets">Sheets</span></b> · Emparceirador Suíço Grátis<br>Criado por Marcos Alexandre Auler Oechsler</div>`; }
 
@@ -302,6 +346,9 @@ document.addEventListener('click', e => {
     const j = (D.jogadores || []).find(x => chave(x[0]) === chave(v)) || (D.jogadores || []).find(x => chave(x[0]).includes(chave(v)) && chave(v).length >= 3);
     if (j){ gravar('cs.eu.' + codigo, j[0]); desenhar(); } else { erro = 'Nome não encontrado neste torneio.'; desenhar(); erro = null; }
   }
+  else if (b.id === 'instalar' && pedidoInstalar){ const p = pedidoInstalar; pedidoInstalar = null; p.prompt(); p.userChoice.then(r => { if (r && r.outcome === 'accepted') gravar('cs.instalado', 1); desenhar(); }).catch(() => desenhar()); }
+  else if (b.id === 'verPassos'){ verPassos = true; desenhar(); }
+  else if (b.id === 'semInstalar'){ gravar('cs.semInstalar', 1); desenhar(); }
   else if (b.id === 'naoSouEu'){ gravar('cs.eu.' + codigo, ''); desenhar(); }
 });
 document.addEventListener('keydown', e => {
@@ -323,7 +370,7 @@ else {
   iniciar(q.get('c') || ler('cs.ultimo', ''));
   // app instalável (PWA) quando hospedado em um site
   if (location.protocol === 'https:'){
-    const m = document.createElement('link'); m.rel = 'manifest'; m.href = 'manifest.json'; document.head.appendChild(m);
+    if (!document.querySelector('link[rel=manifest]')){ const m = document.createElement('link'); m.rel = 'manifest'; m.href = 'manifest.json'; document.head.appendChild(m); }
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }
