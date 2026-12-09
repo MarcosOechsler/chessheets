@@ -138,7 +138,7 @@ const chave = s => String(s || '').trim().toUpperCase().normalize('NFD').replace
 const ler = (k, p) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : p; } catch (e) { return p; } };
 const gravar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
-let codigo = null, D = null, carregando = false, erro = null, aba = 'class', rodadaSel = null, filtroCat = '', ultima = 0;
+let codigo = null, D = null, carregando = false, erro = null, aba = 'class', rodadaSel = null, filtroCat = '', filtroGen = '', ultima = 0;
 const SVG_VOLTAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
 const SVG_ATUALIZAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg>';
 const SVG_COMPART = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>';
@@ -158,7 +158,7 @@ async function carregar(c, silencioso){
     if (!j.ok){ const e = new Error(j.erro || 'Não foi possível abrir o torneio.'); e.servidor = true; throw e; }
     const novo = !D || codigo !== c;
     D = j.dados; codigo = c; ultima = Date.now(); erro = null;
-    if (novo){ rodadaSel = null; aba = ler('cs.aba.' + c, 'class'); filtroCat = ''; }
+    if (novo){ rodadaSel = null; aba = ler('cs.aba.' + c, 'class'); filtroCat = ''; filtroGen = ''; }
     const rec = ler('cs.recentes', []).filter(r => r.c !== c);
     rec.unshift({ c, n: D.nome || 'Torneio', d: D.data || '' }); gravar('cs.recentes', rec.slice(0, 8));
     gravar('cs.ultimo', c);
@@ -286,13 +286,16 @@ function telaTorneio(){
   html += `<div class="abas"><button data-aba="class" class="${aba === 'class' ? 'ativa' : ''}">Classificação</button><button data-aba="rod" class="${aba === 'rod' ? 'ativa' : ''}">Rodadas</button></div>`;
   if (aba === 'class'){
     const cats = [...new Set(J.map(j => j[1]).filter(Boolean))].sort();
+    const gens = [...new Set(J.map(j => j[2]).filter(Boolean))].sort();
     const tbs = D.desempates || [];
     let lista = cl.map((c, i) => ({ pos: i + 1, j: c[0], p: c[1], tb: c[2] || [] }));
-    if (filtroCat) lista = lista.filter(x => J[x.j][1] === filtroCat).map((x, i) => Object.assign(x, { posCat: i + 1 }));
+    const filtrando = filtroCat || filtroGen;
+    if (filtrando) lista = lista.filter(x => (!filtroCat || J[x.j][1] === filtroCat) && (!filtroGen || J[x.j][2] === filtroGen)).map((x, i) => Object.assign(x, { posCat: i + 1 }));
     html += `<div class="card">
       ${cats.length > 1 ? `<div class="chips"><button data-cat="" class="${!filtroCat ? 'ativa' : ''}">Geral</button>${cats.map(c => `<button data-cat="${esc(c)}" class="${filtroCat === c ? 'ativa' : ''}">${esc(c)}</button>`).join('')}</div>` : ''}
+      ${gens.length > 1 ? `<div class="chips"><button data-gen="" class="${!filtroGen ? 'ativa' : ''}">Todos</button>${gens.map(c => `<button data-gen="${esc(c)}" class="${filtroGen === c ? 'ativa' : ''}">${esc(c)}</button>`).join('')}</div>` : ''}
       ${!R.length ? '<div class="vazio">A classificação aparece depois da 1ª rodada.</div>' : `<div class="rolagem"><table><thead><tr><th>#</th><th class="esq">Jogador</th><th>Pts</th>${tbs.map(t => `<th title="${esc(t.n)}">${esc(t.s)}</th>`).join('')}</tr></thead><tbody>
-      ${lista.map(x => { const j = J[x.j]; const p = filtroCat ? x.posCat : x.pos; return `<tr class="${x.j === euIdx ? 'eu' : ''} ${p <= 3 ? 'p' + p : ''}"><td class="pos">${p}º</td><td class="esq">${esc(j[0])}${j[5] === 0 ? ' <span class="tag warn">retirado</span>' : ''}<small>${esc([j[3], j[1]].filter(Boolean).join(' · '))}</small></td><td><b>${pts(x.p)}</b></td>${tbs.map((t, k) => `<td>${num(x.tb[k])}</td>`).join('')}</tr>`; }).join('')}
+      ${lista.map(x => { const j = J[x.j]; const p = filtrando ? x.posCat : x.pos; return `<tr class="${x.j === euIdx ? 'eu' : ''} ${p <= 3 ? 'p' + p : ''}"><td class="pos">${p}º</td><td class="esq">${esc(j[0])}${j[5] === 0 ? ' <span class="tag warn">retirado</span>' : ''}<small>${esc([j[3], j[1], j[2]].filter(Boolean).join(' · '))}</small></td><td><b>${pts(x.p)}</b></td>${tbs.map((t, k) => `<td>${num(x.tb[k])}</td>`).join('')}</tr>`; }).join('')}
       </tbody></table></div>
       ${tbs.length ? `<p class="muted" style="margin:10px 2px 0">Desempate: ${D.temDE ? 'confronto direto → ' : ''}${tbs.map(t => esc(t.n)).join(' → ')}.</p>` : ''}`}
     </div>`;
@@ -340,6 +343,7 @@ document.addEventListener('click', e => {
   }
   else if (b.dataset.aba){ aba = b.dataset.aba; gravar('cs.aba.' + codigo, aba); desenhar(); }
   else if (b.dataset.cat !== undefined){ filtroCat = b.dataset.cat; desenhar(); }
+  else if (b.dataset.gen !== undefined){ filtroGen = b.dataset.gen; desenhar(); }
   else if (b.dataset.rod){ rodadaSel = +b.dataset.rod; desenhar(); }
   else if (b.id === 'euOk'){
     const v = document.getElementById('euNome').value;
