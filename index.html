@@ -81,6 +81,11 @@
   .res{font-weight:700;font-size:15px;color:var(--navy-800);background:#eef3f9;border-radius:8px;padding:4px 8px;white-space:nowrap;text-align:center;min-width:58px}
   .res.pend{color:var(--muted);font-weight:400;font-size:12px;background:#fff7e8}
   .mesa.eu{background:#e3f6fe;border-radius:10px}
+  .match .mh{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:8px;align-items:center;margin-bottom:4px}
+  .match .mh .n{font-size:12px;color:var(--muted);font-weight:600}
+  .match .placar{font-weight:800;font-size:18px;color:var(--navy-800);background:#eef3f9;border-radius:10px;padding:3px 10px}
+  .match .placar.pend{color:var(--muted)}
+  .card.match.eu{border:2px solid #1f6fb8}
   .venc{color:var(--ok)}
   .eu-card{background:linear-gradient(135deg,var(--navy-800),#1f6fb8);color:#fff;border:0}
   .eu-card .muted{color:#cfe3f7}
@@ -212,13 +217,17 @@ function telaEntrada(){
       ${erro ? `<div class="erro">${esc(erro)}</div>` : ''}
       <div style="margin-top:12px"><button class="btn" id="entrar" ${carregando ? 'disabled' : ''}>${carregando ? 'Abrindo…' : 'Acompanhar'}</button></div>
     </div>
+    ${cartaoInstalar()}
     ${rec.length ? `<div class="card recentes"><h2>Acompanhados recentemente</h2>
       ${rec.map(r => `<button data-rec="${esc(r.c)}"><span><b>${esc(r.n)}</b><br><span class="muted">${esc(r.d ? r.d.split('-').reverse().join('/') : '')}</span></span><code>${esc(r.c)}</code></button>`).join('')}</div>` : ''}
-    ${cartaoInstalar()}
     ${rodape()}`;
 }
 function cartaoInstalar(){
-  if (INSTALADO || ler('cs.instalado', 0) || ler('cs.semInstalar', 0)) return '';
+  if (INSTALADO) return '';                                   // já está aberto como app
+  const fechou = +ler('cs.semInstalar', 0);                   // "agora não" vale por 7 dias
+  if (fechou && Date.now() - fechou < 7 * 864e5) return '';
+  // se o navegador oferece instalar, o app não está instalado (mesmo que tenha sido antes)
+  if (ler('cs.instalado', 0) && !pedidoInstalar) return '';
   const fechar = `<button class="fechar" id="semInstalar" aria-label="Agora não">×</button>`;
   const topo = (txt) => `<div class="instalar"><div class="ic"><img src="${ICONE}" alt=""></div><div style="flex:1;min-width:0"><h2>📲 Instalar o app</h2><div class="muted" style="font-size:14px">${txt}</div>`;
   const apk = ANDROID && URL_APK.startsWith('http') ? `<a class="apk" href="${URL_APK}">⬇ Prefiro baixar o APK (Android)</a>` : '';
@@ -319,9 +328,114 @@ function telaTorneio(){
   }
   return html + rodape();
 }
+
+// ---------------------------------------------------------------- torneio de equipes (snapshot v2)
+function calcularEq(){
+  const EQS = D.equipes || [], J = D.jogadores || [], R = D.rodadas || [];
+  const mpV = D.mpVit || 2, mpE = D.mpEmp || 1, nT = D.tabuleiros || 3;
+  const placar = jogos => { let a = 0, b = 0, pend = false;
+    jogos.forEach(([tab, , , res]) => { if (!res || !RES[res]) { pend = pend || !res; return; } const aB = tab % 2 === 1; a += aB ? RES[res][0] : RES[res][1]; b += aB ? RES[res][1] : RES[res][0]; });
+    return { a, b, pend, mpA: a > b ? mpV : a < b ? 0 : mpE, mpB: a > b ? 0 : a < b ? mpV : mpE }; };
+  const antes = []; let mp = EQS.map(() => 0), gp = EQS.map(() => 0);
+  R.forEach(r => {
+    antes.push({ mp: mp.slice(), gp: gp.slice() });
+    (r.m || []).forEach(([, a, b, jogos]) => { const p = placar(jogos); gp[a] += p.a; gp[b] += p.b; if (!p.pend){ mp[a] += p.mpA; mp[b] += p.mpB; } });
+    (r.y || []).forEach(([i, t]) => { if (t === 'PAB'){ mp[i] += mpE; gp[i] += nT / 2; } });
+  });
+  const ult = R[R.length - 1];
+  const pendentes = ult ? (ult.m || []).filter(m => m[3].some(g => !g[3])).length : 0;
+  return { EQS, J, R, antes, pendentes, placar, principal: D.pontuacao === 'GP' ? 'gp' : 'mp' };
+}
+function telaTorneioEq(){
+  const { EQS, J, R, antes, pendentes, placar, principal } = calcularEq();
+  const total = Math.max(D.rodadasTotal || R.length, R.length);
+  const feitas = R.length - (pendentes ? 1 : 0);
+  const encerrado = R.length >= total && !pendentes && R.length > 0;
+  const meu = ler('cs.eu.' + codigo, '');
+  const euIdx = meu ? J.findIndex(j => chave(j[0]) === chave(meu)) : -1;
+  const minhaEq = euIdx >= 0 ? J[euIdx][6] : -1;
+  const cl = D.classificacao || [];
+  const ptsEq = (x, k) => pts(x[k]);
+  let html = `<div class="atualizado"><span>${ultima ? 'Atualizado às ' + new Date(ultima).toLocaleTimeString('pt-BR') : ''}</span><span>Código <b style="letter-spacing:1px;color:var(--navy-700)">${esc(codigo)}</b></span></div>`;
+  if (erro) html += `<div class="erro">${esc(erro)}</div>`;
+  html += `<div class="card">
+    <div class="rodadaInfo"><span>${R.length ? `<b>Rodada ${R.length}</b> <span class="muted">de ${total}</span>` : `<b>Inscrições</b>`}</span>
+      ${encerrado ? '<span class="tag ok">Torneio encerrado</span>' : !R.length ? '<span class="tag azul">Aguardando a 1ª rodada</span>' : pendentes ? `<span class="tag warn">Em andamento · ${pendentes} ${pendentes === 1 ? 'match' : 'matches'} sem resultado</span>` : '<span class="tag azul">Aguardando a próxima rodada</span>'}</div>
+    <div class="progresso">${Array.from({ length: total }, (_, i) => `<span class="${i < feitas ? 'feita' : i === R.length - 1 && pendentes ? 'atual' : ''}" title="Rodada ${i + 1}"></span>`).join('')}</div>
+    <div class="muted">🛡 Torneio de equipes · ${D.tabuleiros || 3} tabuleiros · ${EQS.filter(e => e[2] !== 0).length} equipes · ${feitas} de ${total} rodadas concluídas</div>
+  </div>`;
+  if (euIdx >= 0){
+    const c = cl.find(x => x[0] === minhaEq); const pos = cl.indexOf(c) + 1;
+    let partida = '';
+    const r = R[R.length - 1];
+    if (r){
+      const m = (r.m || []).find(x => x[1] === minhaEq || x[2] === minhaEq);
+      const y = (r.y || []).find(x => x[0] === minhaEq);
+      if (m){
+        const souA = m[1] === minhaEq, adv = EQS[souA ? m[2] : m[1]];
+        const g = m[3].find(x => x[1] === euIdx || x[2] === euIdx);
+        let txt = `Rodada ${R.length} · <b>Mesa ${m[0]}</b> contra <b>${esc(adv[0])}</b>`;
+        if (g){ const br = g[1] === euIdx, op = br ? g[2] : g[1];
+          txt += `<br>Você: <b>${g[0]}º tabuleiro</b> de <b>${br ? 'brancas' : 'pretas'}</b>${op != null ? ` contra <b>${esc(J[op][0])}</b>` : ''}${g[3] ? ` · <b>${RES_TXT[g[3]]}</b>` : ' · <i>em andamento</i>'}`; }
+        else txt += '<br>Você está na reserva nesta rodada.';
+        const p = placar(m[3]);
+        txt += `<br>Placar do match: <b>${pts(souA ? p.a : p.b)} – ${pts(souA ? p.b : p.a)}</b>${p.pend ? ' (parcial)' : ''}`;
+        partida = `<div class="partida">${txt}</div>`;
+      } else if (y) partida = `<div class="partida">Rodada ${R.length} · ${y[1] === 'PAB' ? 'Sua equipe está de folga (bye)' : 'Sua equipe não jogou'}</div>`;
+    }
+    html += `<div class="card eu-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div class="muted">Acompanhando</div><button class="icone" id="naoSouEu" aria-label="Trocar jogador" style="width:30px;height:30px;font-size:16px">✕</button></div>
+      <div style="font-size:19px;font-weight:700;margin-top:2px">${esc(J[euIdx][0])}</div><div class="muted">${esc(EQS[minhaEq] ? EQS[minhaEq][0] : '')}</div>
+      <div class="linha"><div><div class="grande">${pos ? pos + 'º' : '–'}</div><div class="muted">equipe</div></div><div><div class="grande">${c ? pts(c[1]) : 0}</div><div class="muted">pts de match</div></div><div><div class="grande">${c ? pts(c[2]) : 0}</div><div class="muted">pts de jogo</div></div></div>
+      ${partida}</div>`;
+  } else {
+    html += `<div class="card"><h2 style="margin-bottom:8px">Você está jogando?</h2>
+      <div class="eu-sel"><input class="campo" id="euNome" list="listaJog" placeholder="Digite seu nome" autocomplete="off"><button class="btn" id="euOk">Seguir</button></div>
+      <datalist id="listaJog">${J.map(j => `<option value="${esc(j[0])}">${esc(EQS[j[6]] ? EQS[j[6]][0] : '')}</option>`).join('')}</datalist>
+      <div class="muted" style="margin-top:6px">Destaca você e sua equipe nos matches e na classificação.</div></div>`;
+  }
+  html += `<div class="abas"><button data-aba="class" class="${aba === 'class' ? 'ativa' : ''}">Classificação</button><button data-aba="rod" class="${aba === 'rod' ? 'ativa' : ''}">Rodadas</button><button data-aba="tab" class="${aba === 'tab' ? 'ativa' : ''}">Tabuleiros</button></div>`;
+  if (aba === 'class'){
+    const tbs = D.desempates || [];
+    const mp = principal === 'mp';
+    html += `<div class="card">${!R.length ? '<div class="vazio">A classificação aparece depois da 1ª rodada.</div>' : `<div class="rolagem"><table><thead><tr><th>#</th><th class="esq">Equipe</th><th title="Pontos de match">PM</th><th title="Pontos de jogo">PJ</th>${tbs.map(t => `<th title="${esc(t.n)}">${esc(t.s)}</th>`).join('')}</tr></thead><tbody>
+      ${cl.map((c, i) => { const e = EQS[c[0]]; const p = i + 1; return `<tr class="${c[0] === minhaEq ? 'eu' : ''} ${p <= 3 ? 'p' + p : ''}"><td class="pos">${p}º</td><td class="esq">${esc(e[0])}${e[2] === 0 ? ' <span class="tag warn">retirada</span>' : ''}<small>${esc(e[1] || '')}</small></td><td>${mp ? `<b>${pts(c[1])}</b>` : pts(c[1])}</td><td>${mp ? pts(c[2]) : `<b>${pts(c[2])}</b>`}</td>${(c[3] || []).map(v => `<td>${num(v)}</td>`).join('')}</tr>`; }).join('')}
+      </tbody></table></div>
+      <p class="muted" style="margin:10px 2px 0">PM = pontos de match (vitória ${D.mpVit || 2}, empate ${D.mpEmp || 1}). PJ = soma dos tabuleiros. Classifica por ${mp ? 'pontos de match' : 'pontos de jogo'}${tbs.length ? '; desempate: ' + tbs.map(t => esc(t.n)).join(' → ') : ''}.</p>`}</div>`;
+  } else if (aba === 'tab'){
+    const ind = (D.individual || []).map(([j, tab, jogos, p]) => ({ j, tab, jogos, p, pct: jogos ? p / jogos : 0 }));
+    const tabs = [...new Set(ind.map(x => x.tab))].sort((a, b) => a - b);
+    html += tabs.length ? tabs.map(t => { const l = ind.filter(x => x.tab === t).sort((a, b) => b.pct - a.pct || b.p - a.p);
+      return `<div class="card"><h2>${t}º tabuleiro</h2><div class="rolagem"><table><thead><tr><th>#</th><th class="esq">Jogador</th><th>Pts</th><th>%</th></tr></thead><tbody>
+        ${l.map((x, i) => `<tr class="${x.j === euIdx ? 'eu' : ''}"><td class="pos">${i + 1}º</td><td class="esq">${esc(J[x.j][0])}<small>${esc(EQS[J[x.j][6]] ? EQS[J[x.j][6]][0] : '')}</small></td><td><b>${pts(x.p)}</b><small>${x.jogos} part.</small></td><td>${Math.round(x.pct * 100)}%</td></tr>`).join('')}
+        </tbody></table></div></div>`; }).join('') : '<div class="card vazio">Ainda não há partidas com resultado.</div>';
+  } else {
+    if (!R.length) html += `<div class="card vazio">Nenhuma rodada sorteada ainda.</div>`;
+    else {
+      const sel = rodadaSel && rodadaSel <= R.length ? rodadaSel : R.length;
+      const r = R[sel - 1], a = antes[sel - 1];
+      const k = principal;
+      html += `<div class="chips">${R.map((_, i) => `<button data-rod="${i + 1}" class="${sel === i + 1 ? 'ativa' : ''}">Rodada ${i + 1}</button>`).join('')}${Array.from({ length: Math.max(0, total - R.length) }, (_, i) => `<button disabled style="opacity:.4">Rodada ${R.length + i + 1}</button>`).join('')}</div>`;
+      html += (r.m || []).map(([mesa, ea, eb, jogos]) => { const p = placar(jogos);
+        return `<div class="card match ${ea === minhaEq || eb === minhaEq ? 'eu' : ''}" style="padding:10px 12px">
+          <div class="mh"><span class="n">Mesa ${mesa}</span>
+            <b class="${!p.pend && p.a > p.b ? 'venc' : ''}">${esc(EQS[ea][0])}</b><span class="placar ${p.pend ? 'pend' : ''}">${pts(p.a)} – ${pts(p.b)}</span><b class="${!p.pend && p.b > p.a ? 'venc' : ''}" style="text-align:right">${esc(EQS[eb][0])}</b></div>
+          <div class="muted" style="text-align:center;margin:-2px 0 6px">${pts(a[k][ea])} × ${pts(a[k][eb])} ${k === 'mp' ? 'pts de match' : 'pts de jogo'} antes da rodada</div>
+          ${jogos.map(([tab, b, pp, res]) => { const rb = res && RES[res];
+            return `<div class="mesa ${b === euIdx || pp === euIdx ? 'eu' : ''}" style="grid-template-columns:28px 1fr auto 1fr">
+              <div class="n">${tab}<small>tab.</small></div>
+              <div class="jog"><b class="${rb && rb[0] > rb[1] ? 'venc' : ''}"><span class="cor b"></span>${b != null ? esc(J[b][0]) : '—'}</b></div>
+              <div class="res ${res ? '' : 'pend'}">${res ? RES_TXT[res] : 'jogando'}</div>
+              <div class="jog pretas"><b class="${rb && rb[1] > rb[0] ? 'venc' : ''}">${pp != null ? esc(J[pp][0]) : '—'}<span class="cor p" style="margin:0 0 0 4px"></span></b></div></div>`; }).join('')}
+        </div>`; }).join('');
+      html += (r.y || []).map(([i, t]) => `<div class="card" style="padding:10px 12px"><b>${esc(EQS[i][0])}</b> · <span class="muted">${t === 'PAB' ? 'Folga (bye): ' + (D.mpEmp || 1) + ' ponto de match e ' + pts((D.tabuleiros || 3) / 2) + ' de jogo' : 'Não jogou'}</span></div>`).join('');
+    }
+  }
+  return html + rodape();
+}
 function desenhar(){
   desenharTopo();
-  document.getElementById('app').innerHTML = D ? telaTorneio() : telaEntrada();
+  document.getElementById('app').innerHTML = D ? (D.modo === 'equipes' ? telaTorneioEq() : telaTorneio()) : telaEntrada();
   if (!D){ const c = document.getElementById('cod'); if (c && !codigo) setTimeout(() => c.focus(), 50); }
 }
 
@@ -352,7 +466,7 @@ document.addEventListener('click', e => {
   }
   else if (b.id === 'instalar' && pedidoInstalar){ const p = pedidoInstalar; pedidoInstalar = null; p.prompt(); p.userChoice.then(r => { if (r && r.outcome === 'accepted') gravar('cs.instalado', 1); desenhar(); }).catch(() => desenhar()); }
   else if (b.id === 'verPassos'){ verPassos = true; desenhar(); }
-  else if (b.id === 'semInstalar'){ gravar('cs.semInstalar', 1); desenhar(); }
+  else if (b.id === 'semInstalar'){ gravar('cs.semInstalar', Date.now()); desenhar(); }
   else if (b.id === 'naoSouEu'){ gravar('cs.eu.' + codigo, ''); desenhar(); }
 });
 document.addEventListener('keydown', e => {
